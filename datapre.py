@@ -3,6 +3,7 @@ import csv
 import anndata as ad
 import numpy as np
 import scanpy as sc
+import re
 
 
 def ms_to_anndata(ms_file, spot_file, chunk_size=10000, resolution=20, save_path=None):
@@ -115,6 +116,123 @@ def ms_to_anndata(ms_file, spot_file, chunk_size=10000, resolution=20, save_path
 
     print("✅ 完成！")
     return adata
+
+
+
+def build_theoretical_mz_database(
+        metabolite_df,
+        adduct_list=None
+):
+    """
+    根据代谢物名称和分子式生成理论m/z数据库
+    Parameters
+    ----------
+    metabolite_df : pd.DataFrame
+        必须包含:
+        Name
+        Formula
+        指定生成哪些加和形式
+        可选:
+        [M+H]+
+        [M+Na]+
+        [M+K]+
+        [M+NH4]+
+        [M-H]-
+        [M+Cl]- 默认全部生成
+    Returns
+    -------
+    Database : pd.DataFrame
+        可以直接输入 annotate_mz()
+    """
+    # ===============================
+    # 元素精确质量
+    # ===============================
+    element_mass = {
+        "C":12.000000,
+        "H":1.007825,
+        "N":14.003074,
+        "O":15.994915,
+        "P":30.973762,
+        "S":31.972071,
+        "F":18.998403,
+        "Cl":34.968853,
+        "Br":78.918338
+    }
+    # ===============================
+    # 常见加和形式
+    # mass 是相对于neutral molecule
+    # ===============================
+    adducts = {
+        "[M+H]+":
+            1.007276,
+        "[M+Na]+":
+            22.989218,
+        "[M+K]+":
+            38.963158,
+        "[M+NH4]+":
+            18.033823,
+        "[M-H]-":
+            -1.007276,
+        "[M+Cl]-":
+            34.969402
+    }
+    if adduct_list is None:
+        adduct_list=list(adducts.keys())
+    # 检查输入
+    for a in adduct_list:
+        if a not in adducts:
+            raise ValueError(
+                f"Unknown adduct {a}"
+            )
+    # ===============================
+    # 分子式计算
+    # ===============================
+    def formula_mass(formula):
+        atoms = re.findall(
+            r"([A-Z][a-z]*)(\d*)",
+            formula
+        )
+        mass=0
+        for atom,num in atoms:
+            if num=="":
+                num=1
+            else:
+                num=int(num)
+            if atom not in element_mass:
+                raise ValueError(
+                    f"Element {atom} not supported"
+                )
+            mass += (
+                element_mass[atom]
+                *
+                num
+            )
+        return mass
+    # ===============================
+    # 生成数据库
+    # ===============================
+    results=[]
+    for _,row in metabolite_df.iterrows():
+        name=row["Name"]
+        formula=row["Formula"]
+        neutral=formula_mass(
+            formula
+        )
+        record={
+            "Name":name,
+            "Formula":formula,
+            # 为兼容annotate_mz
+            "info1":"",
+            "info2":""
+        }
+        for adduct in adduct_list:
+            record[adduct]=round(
+                neutral + adducts[adduct],
+                6
+            )
+        results.append(record)
+    Database=pd.DataFrame(results)
+    return Database
 
 
 def annotate_mz(MSIdata, Database, ppm_threshold=20, output_file=None):

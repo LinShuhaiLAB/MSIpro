@@ -10,6 +10,7 @@ import scanpy as sc
 import numpy as np
 import seaborn as sns
 
+
 colors = [
     "#00008B",  # 深蓝
     "#0000FF",  # 蓝
@@ -190,6 +191,161 @@ def plot_volcano(df, FC_cutoff=np.log2(1.2), P_cutoff=0.05, title=None, save_pat
     plt.show()
 
 
+
+
+def plot_DEM_violin(
+    adata,
+    metabolites,
+    cluster_key,
+    cluster1,
+    cluster2,
+    dem_result=None,
+    p_type="FDR",
+    log_transform=True,
+    facet=False,
+    figsize=(6,4)
+):
+
+    groups = [
+        str(cluster1),
+        str(cluster2)
+    ]
+    cluster_values = (
+        adata.obs[cluster_key]
+        .astype(str)
+    )
+    data=[]
+    for mz in metabolites:
+        values = adata[:, mz].X
+        if hasattr(values,"toarray"):
+            values = values.toarray().flatten()
+        else:
+            values=np.array(values).flatten()
+        if log_transform:
+            values=np.log1p(values)
+        tmp=pd.DataFrame({
+
+            "Intensity":values,
+            "Cluster":cluster_values.values,
+            "Metabolite":str(mz)
+
+        })
+        tmp=tmp[
+            tmp["Cluster"].isin(groups)
+        ]
+        data.append(tmp)
+    plot_df=pd.concat(data)
+    # ==================================================
+    # 1. 普通模式
+    # ==================================================
+    if not facet:
+        fig,ax=plt.subplots(
+            figsize=figsize
+        )
+        sns.violinplot(
+            data=plot_df,
+            x="Metabolite",
+            y="Intensity",
+            hue="Cluster",
+            cut=0,
+            ax=ax
+        )
+        # p value / significance
+        if dem_result is not None:
+            ymax=plot_df["Intensity"].max()
+            for i,mz in enumerate(metabolites):
+
+                row=dem_result[
+                    dem_result["mz"].astype(str)
+                    ==
+                    str(mz)
+                ]
+                if len(row)>0:
+                    p=row.iloc[0][p_type]
+                    if p<0.001:
+                        label="***"
+                    elif p<0.01:
+                        label="**"
+                    elif p<0.05:
+                        label="*"
+                    else:
+                        label="ns"
+                    ax.text(
+                        i,
+                        ymax*1.05,
+                        label,
+                        ha="center"
+                    )
+        ax.legend(
+            title="Cluster",
+            bbox_to_anchor=(1.05,1),
+            loc="upper left"
+        )
+        plt.xticks(rotation=45)
+        plt.tight_layout()
+        plt.show()
+
+    # ==================================================
+    # 2. facet 分面模式
+    # ==================================================
+    else:
+        g=sns.FacetGrid(
+            plot_df,
+            col="Metabolite",
+            hue="Cluster",
+            col_wrap=3,
+            sharey=False,
+            height=figsize[1]
+        )
+        g.map_dataframe(
+            sns.violinplot,
+            x="Cluster",
+            y="Intensity",
+            cut=0,
+            order=groups
+        )
+        g.add_legend(
+            title="Cluster"
+        )
+
+        # 添加p值
+        if dem_result is not None:
+            for ax,mz in zip(
+                g.axes.flat,
+                metabolites
+            ):
+                row=dem_result[
+                    dem_result["mz"].astype(str)
+                    ==
+                    str(mz)
+                ]
+
+                if len(row)>0:
+
+                    p=row.iloc[0][p_type]
+                    if p<0.001:
+                        label="***"
+                    elif p<0.01:
+                        label="**"
+                    elif p<0.05:
+                        label="*"
+                    else:
+                        label="ns"
+                    ax.text(
+                        0.5,
+                        0.95,
+                        label,
+                        transform=ax.transAxes,
+                        ha="center"
+                    )
+        g.set_axis_labels(
+            "",
+            "log1p(Intensity)"
+            if log_transform
+            else "Intensity"
+        )
+        plt.tight_layout()
+        plt.show()
 
 # 定义一个函数保存每个 plot 为 TIFF 格式
 def save_multisample_spatialplots(datasets, colors, save_dir, vmax_percentile=99, cmap=cmap):
